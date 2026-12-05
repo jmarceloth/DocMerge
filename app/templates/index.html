@@ -11,7 +11,7 @@
             ⚡ Ferramentas Profissionais de Documentos PDF
         </h1>
         <p style="color: var(--color-text-muted); font-size: 0.95rem;">
-            Aplique o papel timbrado corporativo IELECTRIC, combine múltiplos relatórios ou otimize o tamanho de arquivos PDF com segurança.
+            Aplique o papel timbrado corporativo IELECTRIC, combine múltiplos relatórios, otimize arquivos PDF ou prepare documentos completos para consulta por agentes.
         </p>
     </div>
 
@@ -257,6 +257,127 @@
         <div id="optimize-result" style="margin-top: 1rem;"></div>
     </section>
 
+    <!-- SEÇÃO 4: PREPARAR PDF PARA AGENTES -->
+    <section class="card" id="agent-prep-section">
+        <div class="card-header-group">
+            <div style="display: flex; align-items: center; gap: 0.85rem;">
+                <div class="brand-icon-box" style="width: 42px; height: 42px;">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width: 22px; height: 22px; fill: none;">
+                        <rect x="3" y="3" width="18" height="18" rx="2"></rect>
+                        <line x1="7" y1="8" x2="17" y2="8"></line>
+                        <line x1="7" y1="12" x2="13" y2="12"></line>
+                        <circle cx="16" cy="15" r="2.2"></circle>
+                    </svg>
+                </div>
+                <div>
+                    <h2 class="card-title" style="font-size: 1.25rem;">Preparar PDF para Agentes</h2>
+                    <p class="card-subtitle">Gere uma cópia pesquisável reutilizável com texto por página, índice (PDF vs impressa), tabelas estruturadas, imagens legíveis, recortes e ZIP + downloads individuais.</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Status da dependência local de OCR -->
+        <div id="agent-prep-ocr-banner" style="margin-bottom: 1.1rem; font-size: 0.85rem;"></div>
+
+        <form id="agent-prep-form" class="form-grid" style="gap: 1.35rem;">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+            <div class="form-group">
+                <label class="form-label">PDF técnico ou norma para preparar <span class="required-star">*</span></label>
+                <div class="dropzone" id="dropzone-agent-prep-file" onclick="document.getElementById('agent-prep-file').click()">
+                    <div class="dropzone-icon">
+                        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                            <polyline points="17 8 12 3 7 8"></polyline>
+                            <line x1="12" y1="3" x2="12" y2="15"></line>
+                        </svg>
+                    </div>
+                    <p class="dropzone-title">Clique para selecionar um arquivo PDF completo</p>
+                    <p class="dropzone-hint">Todas as páginas serão processadas preservando o PDF original intacto</p>
+                </div>
+                <input type="file" id="agent-prep-file" name="file" accept=".pdf" required class="hidden-file-input"
+                    onchange="document.querySelector('#agent-prep-file-name').textContent = this.files[0]?.name || 'Nenhum arquivo selecionado'">
+                <p id="agent-prep-file-name" class="file-selected-name">Nenhum arquivo selecionado</p>
+            </div>
+
+            <button type="submit" id="agent-prep-submit-btn" class="btn btn-primary" style="width: 100%;">
+                <span id="agent-prep-button-text">🤖 Preparar PDF para Agentes</span>
+                <span id="agent-prep-loading" class="hidden spin-icon">⏳</span>
+            </button>
+        </form>
+
+        <!-- Barra de Progresso por Página -->
+        <div id="agent-prep-progress-box" class="hidden" style="margin-top: 1.2rem; padding: 1rem; border-radius: 10px; background: var(--color-input); border: 1px solid var(--color-border);">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; margin-bottom: 0.5rem;">
+                <strong id="agent-prep-progress-stage" style="font-size: 0.9rem; color: var(--color-yellow);">Iniciando...</strong>
+                <span id="agent-prep-progress-counter" style="font-family: var(--font-mono); font-size: 0.85rem; color: var(--color-text);">0 / 0 (0%)</span>
+            </div>
+            <div style="width: 100%; height: 10px; border-radius: 999px; background: var(--color-bg); overflow: hidden; border: 1px solid var(--color-border);">
+                <div id="agent-prep-progress-bar" style="width: 0%; height: 100%; background: var(--color-yellow); transition: width 0.25s ease;"></div>
+            </div>
+            <div id="agent-prep-progress-meta" style="margin-top: 0.65rem; font-size: 0.8rem; color: var(--color-text-muted);"></div>
+            <div id="agent-prep-progress-failures" style="margin-top: 0.5rem;"></div>
+        </div>
+
+        <div id="agent-prep-result" style="margin-top: 1rem;"></div>
+
+        <!-- Explorador do Pacote Selecionado (ZIP + Downloads Individuais + Pesquisa) -->
+        <div id="agent-prep-explorer" class="hidden" style="margin-top: 1.35rem; padding-top: 1.15rem; border-top: 1px solid var(--color-border);">
+            <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem; margin-bottom: 0.9rem;">
+                <div>
+                    <h3 id="agent-prep-explorer-title" style="font-size: 1.05rem; color: var(--color-yellow); margin: 0;">Pacote Pronto</h3>
+                    <p id="agent-prep-explorer-stats" style="font-size: 0.82rem; color: var(--color-text-muted); margin-top: 0.2rem;"></p>
+                </div>
+                <div id="agent-prep-quick-links" style="display: flex; flex-wrap: wrap; gap: 0.5rem;"></div>
+            </div>
+
+            <!-- Avisos e Falhas Parciais do Pacote -->
+            <div id="agent-prep-explorer-alerts" style="margin-bottom: 0.9rem;"></div>
+
+            <!-- Barra de Pesquisa no Índice -->
+            <div style="display: grid; grid-template-columns: 2fr 1fr 1fr 1fr auto; gap: 0.5rem; margin-bottom: 0.9rem; align-items: end;">
+                <div>
+                    <label class="form-label" for="agent-search-q" style="font-size: 0.76rem;">Buscar no texto, títulos ou legendas</label>
+                    <input type="text" id="agent-search-q" placeholder="Ex.: TN-S, Tabela 36, Figura K.2..." style="width: 100%; padding: 0.5rem 0.7rem; border-radius: 8px; background: var(--color-input); border: 1px solid var(--color-border); color: var(--color-text); font-size: 0.85rem;">
+                </div>
+                <div>
+                    <label class="form-label" for="agent-search-pdf-page" style="font-size: 0.76rem;">Página PDF</label>
+                    <input type="number" min="1" id="agent-search-pdf-page" placeholder="Ex.: 23" style="width: 100%; padding: 0.5rem 0.7rem; border-radius: 8px; background: var(--color-input); border: 1px solid var(--color-border); color: var(--color-text); font-size: 0.85rem;">
+                </div>
+                <div>
+                    <label class="form-label" for="agent-search-printed-page" style="font-size: 0.76rem;">Página impressa</label>
+                    <input type="text" id="agent-search-printed-page" placeholder="Ex.: 15 ou ii" style="width: 100%; padding: 0.5rem 0.7rem; border-radius: 8px; background: var(--color-input); border: 1px solid var(--color-border); color: var(--color-text); font-size: 0.85rem;">
+                </div>
+                <div>
+                    <label class="form-label" for="agent-search-kind" style="font-size: 0.76rem;">Filtro</label>
+                    <select id="agent-search-kind" style="width: 100%; padding: 0.5rem 0.6rem; border-radius: 8px; background: var(--color-input); border: 1px solid var(--color-border); color: var(--color-text); font-size: 0.85rem;">
+                        <option value="">Todas</option>
+                        <option value="table">Com tabelas</option>
+                        <option value="figure">Com figuras</option>
+                        <option value="review">Conferência visual</option>
+                        <option value="ocr">Com OCR</option>
+                        <option value="error">Com falhas</option>
+                    </select>
+                </div>
+                <button type="button" onclick="searchCurrentAgentPackage()" class="btn btn-dark" style="padding: 0.52rem 0.9rem; font-size: 0.82rem;">🔍 Filtrar</button>
+            </div>
+
+            <div id="agent-prep-search-summary" style="font-size: 0.8rem; color: var(--color-text-muted); margin-bottom: 0.6rem;"></div>
+            <div id="agent-prep-pages-list" style="display: flex; flex-direction: column; gap: 0.65rem; max-height: 480px; overflow-y: auto; padding-right: 0.25rem;"></div>
+        </div>
+
+        <!-- Lista de Pacotes Reutilizáveis Salvos -->
+        <div id="agent-prep-history-wrapper" style="margin-top: 1.35rem; padding-top: 1rem; border-top: 1px solid var(--color-border);">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.6rem;">
+                <h3 style="font-size: 0.95rem; color: var(--color-text); margin: 0;">📚 Pacotes Preparados Disponíveis</h3>
+                <button type="button" onclick="loadAgentPrepJobs()" class="btn btn-dark" style="font-size: 0.76rem; padding: 0.35rem 0.7rem;">↻ Atualizar</button>
+            </div>
+            <div id="agent-prep-jobs-list" style="display: flex; flex-direction: column; gap: 0.5rem; font-size: 0.84rem; color: var(--color-text-muted);">
+                Carregando pacotes...
+            </div>
+        </div>
+    </section>
+
 </div>
 
 <script>
@@ -372,6 +493,8 @@
     window.addEventListener('DOMContentLoaded', () => {
         checkDefaultLetterhead();
         setupDropzones();
+        loadAgentPrepCapabilities();
+        loadAgentPrepJobs();
     });
 
     // ========== SUPORTE DRAG & DROP ==========
@@ -411,6 +534,7 @@
         bindDropzone('dropzone-merge-letterhead', 'merge-letterhead');
         bindDropzone('dropzone-combine-files', 'combine-files', handleCombineFilesSelected);
         bindDropzone('dropzone-optimize-file', 'optimize-file');
+        bindDropzone('dropzone-agent-prep-file', 'agent-prep-file');
     }
 
     // ========== REORDENAÇÃO DE ARQUIVOS (COMBINAR) ==========
@@ -676,6 +800,333 @@
         } finally {
             document.getElementById('optimize-loading').classList.add('hidden');
             document.getElementById('optimize-button-text').textContent = '⬇ Otimizar PDF';
+        }
+    });
+
+    // ========== PREPARAR PDF PARA AGENTES ==========
+    let currentAgentJobId = null;
+    let agentPollTimer = null;
+
+    function escapeHtml(value) {
+        return String(value ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    async function loadAgentPrepCapabilities() {
+        const banner = document.getElementById('agent-prep-ocr-banner');
+        try {
+            const resp = await fetch('/api/agent-prep/capabilities', { headers: { 'Accept': 'application/json' } });
+            if (!resp.ok) return;
+            const data = await resp.json();
+            const ocr = data.ocr || {};
+            if (ocr.available && ocr.portuguese_available) {
+                banner.innerHTML = `<div class="alert alert-success" style="margin-bottom: 0; padding: 0.6rem 0.9rem;"><span>✓ <strong>OCR em português ativo:</strong> ${escapeHtml(ocr.message)}</span></div>`;
+            } else if (ocr.available) {
+                banner.innerHTML = `<div class="alert" style="margin-bottom: 0; padding: 0.6rem 0.9rem; background: var(--color-warning-bg); border: 1px solid var(--color-warning-border); color: var(--color-text);"><span>⚠ <strong>OCR parcial:</strong> ${escapeHtml(ocr.message)}</span></div>`;
+            } else {
+                banner.innerHTML = `<div class="alert" style="margin-bottom: 0; padding: 0.6rem 0.9rem; background: var(--color-warning-bg); border: 1px solid var(--color-warning-border); color: var(--color-text);"><span>ℹ <strong>OCR indisponível neste ambiente:</strong> ${escapeHtml(ocr.message)}</span></div>`;
+            }
+        } catch (err) {
+            console.error('Erro ao consultar capacidades de OCR:', err);
+        }
+    }
+
+    async function loadAgentPrepJobs() {
+        const listEl = document.getElementById('agent-prep-jobs-list');
+        try {
+            const resp = await fetch('/api/agent-prep/jobs', { headers: { 'Accept': 'application/json' } });
+            if (!resp.ok) return;
+            const data = await resp.json();
+            const jobs = data.jobs || [];
+            if (jobs.length === 0) {
+                listEl.innerHTML = '<p style="margin: 0; color: var(--color-text-dim);">Nenhum pacote preparado ainda. Envie um PDF acima para criar a primeira cópia de consulta.</p>';
+                return;
+            }
+            listEl.innerHTML = jobs.map(j => {
+                const st = j.status;
+                const badgeColor = st === 'completed' ? 'var(--color-success)' : (st === 'completed_with_warnings' ? 'var(--color-warning)' : (st === 'failed' ? 'var(--color-error)' : 'var(--color-yellow)'));
+                const s = j.summary || {};
+                const canExplore = st === 'completed' || st === 'completed_with_warnings';
+                return `
+                    <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.6rem; padding: 0.65rem 0.85rem; border-radius: 8px; background: var(--color-input); border: 1px solid var(--color-border);">
+                        <div>
+                            <div style="font-weight: 700; color: var(--color-text);">${escapeHtml(j.original_filename)} <span style="font-family: var(--font-mono); font-size: 0.75rem; color: ${badgeColor};">[${escapeHtml(st)}]</span></div>
+                            <div style="font-size: 0.77rem; color: var(--color-text-muted); margin-top: 0.15rem;">
+                                ${j.processed_pages || 0}/${j.total_pages || 0} páginas • Tabelas: ${s.tables_total || 0} • Figuras: ${s.figures_total || 0} • Alertas: ${s.visual_review_items || 0} • Falhas: ${s.pages_error || 0}
+                            </div>
+                        </div>
+                        <div style="display: flex; flex-wrap: wrap; gap: 0.4rem;">
+                            ${canExplore ? `<button type="button" onclick="openAgentPackage('${escapeHtml(j.job_id)}')" class="btn btn-dark" style="font-size: 0.76rem; padding: 0.35rem 0.65rem;">🔍 Consultar</button>` : ''}
+                            ${j.zip_ready ? `<a href="${escapeHtml(j.links.zip)}" class="btn btn-primary" style="font-size: 0.76rem; padding: 0.35rem 0.65rem;">⬇ ZIP</a>` : ''}
+                            ${st === 'processing' || st === 'queued' ? `<button type="button" onclick="monitorAgentJob('${escapeHtml(j.job_id)}')" class="btn btn-dark" style="font-size: 0.76rem; padding: 0.35rem 0.65rem;">⏳ Acompanhar</button>` : `<button type="button" onclick="deleteAgentPackage('${escapeHtml(j.job_id)}')" class="btn btn-danger" style="font-size: 0.76rem; padding: 0.35rem 0.65rem;">🗑</button>`}
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        } catch (err) {
+            listEl.innerHTML = `<span style="color: var(--color-error);">Erro ao carregar pacotes: ${escapeHtml(err.message)}</span>`;
+        }
+    }
+
+    async function deleteAgentPackage(jobId) {
+        if (!confirm('Deseja remover este pacote preparado e todos os seus arquivos?')) return;
+        try {
+            const resp = await fetch(`/api/agent-prep/jobs/${encodeURIComponent(jobId)}`, {
+                method: 'DELETE',
+                headers: { 'X-CSRF-Token': getCsrfToken() }
+            });
+            if (!resp.ok) {
+                const msg = await extractErrorMessage(resp, 'Erro ao remover pacote');
+                throw new Error(msg);
+            }
+            if (currentAgentJobId === jobId) {
+                currentAgentJobId = null;
+                document.getElementById('agent-prep-explorer').classList.add('hidden');
+            }
+            await loadAgentPrepJobs();
+        } catch (err) {
+            alert('Erro: ' + err.message);
+        }
+    }
+
+    function updateAgentProgressUI(job) {
+        const box = document.getElementById('agent-prep-progress-box');
+        box.classList.remove('hidden');
+        document.getElementById('agent-prep-progress-stage').textContent = job.current_stage || job.status;
+        document.getElementById('agent-prep-progress-counter').textContent = `${job.processed_pages || 0} / ${job.total_pages || 0} (${job.percent || 0}%)`;
+        document.getElementById('agent-prep-progress-bar').style.width = `${Math.min(100, Math.max(0, job.percent || 0))}%`;
+        const s = job.summary || {};
+        document.getElementById('agent-prep-progress-meta').textContent =
+            `Páginas OK: ${s.pages_ok || 0} | Escaneadas: ${s.pages_scanned || 0} | Mistas: ${s.pages_mixed || 0} | Tabelas: ${s.tables_total || 0} | Figuras: ${s.figures_total || 0} | Fundos ignorados: ${s.background_images_ignored || 0}`;
+
+        const failEl = document.getElementById('agent-prep-progress-failures');
+        const fails = job.failed_pages || [];
+        if (fails.length > 0) {
+            failEl.innerHTML = `<div class="alert alert-error" style="margin-bottom: 0; padding: 0.5rem 0.75rem; font-size: 0.8rem;">` +
+                `<strong>Falhas parciais (${fails.length}):</strong> ` +
+                fails.map(f => `Página PDF ${f.pdf_page}: ${escapeHtml(f.error)}`).join(' | ') + `</div>`;
+        } else {
+            failEl.innerHTML = '';
+        }
+    }
+
+    function monitorAgentJob(jobId) {
+        if (agentPollTimer) {
+            clearInterval(agentPollTimer);
+            agentPollTimer = null;
+        }
+        const pollOnce = async () => {
+            try {
+                const resp = await fetch(`/api/agent-prep/jobs/${encodeURIComponent(jobId)}`, { headers: { 'Accept': 'application/json' } });
+                if (!resp.ok) return;
+                const job = await resp.json();
+                updateAgentProgressUI(job);
+
+                if (job.status === 'completed' || job.status === 'completed_with_warnings') {
+                    clearInterval(agentPollTimer);
+                    agentPollTimer = null;
+                    document.getElementById('agent-prep-loading').classList.add('hidden');
+                    document.getElementById('agent-prep-button-text').textContent = '🤖 Preparar PDF para Agentes';
+                    document.getElementById('agent-prep-submit-btn').disabled = false;
+                    document.getElementById('agent-prep-result').innerHTML = `
+                        <div class="alert alert-success" style="margin-bottom: 0;">
+                            <span>✓ Pacote preparado com sucesso! (${job.total_pages} páginas processadas)</span>
+                        </div>`;
+                    await loadAgentPrepJobs();
+                    await openAgentPackage(jobId);
+                } else if (job.status === 'failed') {
+                    clearInterval(agentPollTimer);
+                    agentPollTimer = null;
+                    document.getElementById('agent-prep-loading').classList.add('hidden');
+                    document.getElementById('agent-prep-button-text').textContent = '🤖 Preparar PDF para Agentes';
+                    document.getElementById('agent-prep-submit-btn').disabled = false;
+                    document.getElementById('agent-prep-result').innerHTML = `
+                        <div class="alert alert-error" style="margin-bottom: 0;">
+                            <span>✗ Erro: ${escapeHtml(job.error || 'Falha no processamento do PDF')}</span>
+                        </div>`;
+                    await loadAgentPrepJobs();
+                }
+            } catch (err) {
+                console.error('Erro no polling do job:', err);
+            }
+        };
+        pollOnce();
+        agentPollTimer = setInterval(pollOnce, 1200);
+    }
+
+    async function openAgentPackage(jobId) {
+        currentAgentJobId = jobId;
+        const explorer = document.getElementById('agent-prep-explorer');
+        explorer.classList.remove('hidden');
+
+        const resp = await fetch(`/api/agent-prep/jobs/${encodeURIComponent(jobId)}`, { headers: { 'Accept': 'application/json' } });
+        if (!resp.ok) return;
+        const job = await resp.json();
+        const s = job.summary || {};
+
+        document.getElementById('agent-prep-explorer-title').textContent = `📦 ${job.original_filename}`;
+        document.getElementById('agent-prep-explorer-stats').textContent =
+            `${job.total_pages} páginas (impressa identificada em ${s.printed_pages_identified || 0}) • Tabelas: ${s.tables_total || 0} (${s.tables_structured || 0} estruturadas) • Figuras: ${s.figures_total || 0} • Alertas visuais: ${s.visual_review_items || 0}`;
+
+        const links = job.links || {};
+        document.getElementById('agent-prep-quick-links').innerHTML = `
+            <a href="${escapeHtml(links.zip)}" class="btn btn-primary" style="font-size: 0.78rem; padding: 0.4rem 0.75rem;">⬇ Baixar ZIP</a>
+            <a href="${escapeHtml(links.document_md)}?download=1" class="btn btn-dark" style="font-size: 0.78rem; padding: 0.4rem 0.75rem;">⬇ document.md</a>
+            <a href="${escapeHtml(links.index_json)}?download=1" class="btn btn-dark" style="font-size: 0.78rem; padding: 0.4rem 0.75rem;">⬇ index.json</a>
+            <a href="${escapeHtml(links.source_pdf)}?download=1" class="btn btn-dark" style="font-size: 0.78rem; padding: 0.4rem 0.75rem;">⬇ PDF original</a>
+        `;
+
+        const alerts = [];
+        (job.warnings || []).forEach(w => {
+            alerts.push(`<div class="alert" style="margin-bottom: 0.4rem; padding: 0.55rem 0.85rem; font-size: 0.8rem; background: var(--color-warning-bg); border: 1px solid var(--color-warning-border); color: var(--color-text);">⚠ ${escapeHtml(w)}</div>`);
+        });
+        (job.failed_pages || []).forEach(f => {
+            alerts.push(`<div class="alert alert-error" style="margin-bottom: 0.4rem; padding: 0.55rem 0.85rem; font-size: 0.8rem;">✗ Página PDF ${f.pdf_page}: ${escapeHtml(f.error)}</div>`);
+        });
+        document.getElementById('agent-prep-explorer-alerts').innerHTML = alerts.join('');
+
+        document.getElementById('agent-search-q').value = '';
+        document.getElementById('agent-search-pdf-page').value = '';
+        document.getElementById('agent-search-printed-page').value = '';
+        document.getElementById('agent-search-kind').value = '';
+        await searchCurrentAgentPackage();
+    }
+
+    async function searchCurrentAgentPackage() {
+        if (!currentAgentJobId) return;
+        const q = document.getElementById('agent-search-q').value.trim();
+        const pdfPage = document.getElementById('agent-search-pdf-page').value.trim();
+        const printedPage = document.getElementById('agent-search-printed-page').value.trim();
+        const kind = document.getElementById('agent-search-kind').value.trim();
+
+        const params = new URLSearchParams();
+        if (q) params.set('q', q);
+        if (pdfPage) params.set('pdf_page', pdfPage);
+        if (printedPage) params.set('printed_page', printedPage);
+        if (kind) params.set('kind', kind);
+
+        const url = `/api/agent-prep/jobs/${encodeURIComponent(currentAgentJobId)}/index` + (params.toString() ? `?${params.toString()}` : '');
+        const resp = await fetch(url, { headers: { 'Accept': 'application/json' } });
+        if (!resp.ok) return;
+        const data = await resp.json();
+        const pages = data.pages || [];
+        const shown = pages.slice(0, 60);
+
+        document.getElementById('agent-prep-search-summary').textContent =
+            pages.length > shown.length
+                ? `Exibindo ${shown.length} de ${pages.length} páginas encontradas (use os filtros acima para refinar).`
+                : `${pages.length} página(s) encontrada(s).`;
+
+        const baseFileUrl = `/api/agent-prep/jobs/${encodeURIComponent(currentAgentJobId)}/files/`;
+        const listEl = document.getElementById('agent-prep-pages-list');
+        if (shown.length === 0) {
+            listEl.innerHTML = '<div style="padding: 0.75rem; color: var(--color-text-dim); font-size: 0.85rem;">Nenhuma página corresponde aos filtros informados.</div>';
+            return;
+        }
+
+        listEl.innerHTML = shown.map(p => {
+            const printedLabel = p.printed_page ? escapeHtml(p.printed_page) : 'desconhecida';
+            const headingsHtml = (p.headings || []).length
+                ? `<div style="font-size: 0.78rem; color: var(--color-yellow); margin-top: 0.2rem;"><strong>Seções:</strong> ${escapeHtml(p.headings.slice(0, 3).join(' • '))}</div>`
+                : '';
+            const captionsHtml = (p.captions || []).length
+                ? `<div style="font-size: 0.78rem; color: var(--color-text); margin-top: 0.2rem;"><strong>Legendas:</strong> ${escapeHtml(p.captions.join(' • '))}</div>`
+                : '';
+
+            const figLinks = (p.figures || []).map(f => {
+                const label = f.caption ? f.caption.slice(0, 48) : f.id;
+                return `<a href="${baseFileUrl}${encodeURIComponent(f.image_file).replace(/%2F/g, '/')}" target="_blank" class="btn btn-dark" style="font-size: 0.72rem; padding: 0.25rem 0.5rem;">🖼 ${escapeHtml(label)}</a>`;
+            }).join(' ');
+
+            const tabLinks = (p.tables || []).map(t => {
+                const parts = [`<a href="${baseFileUrl}${encodeURIComponent(t.image_file).replace(/%2F/g, '/')}" target="_blank" class="btn btn-dark" style="font-size: 0.72rem; padding: 0.25rem 0.5rem;">📊 ${escapeHtml(t.id)} PNG</a>`];
+                if (t.html_file) parts.push(`<a href="${baseFileUrl}${encodeURIComponent(t.html_file).replace(/%2F/g, '/')}" target="_blank" class="btn btn-dark" style="font-size: 0.72rem; padding: 0.25rem 0.5rem;">HTML</a>`);
+                if (t.csv_file) parts.push(`<a href="${baseFileUrl}${encodeURIComponent(t.csv_file).replace(/%2F/g, '/')}?download=1" class="btn btn-dark" style="font-size: 0.72rem; padding: 0.25rem 0.5rem;">CSV</a>`);
+                return parts.join(' ');
+            }).join(' ');
+
+            const reviewBadge = (p.visual_review_items || []).length
+                ? `<span style="font-size: 0.72rem; padding: 0.15rem 0.45rem; border-radius: 6px; background: var(--color-warning-bg); border: 1px solid var(--color-warning-border); color: var(--color-warning);">⚠ Conferência visual (${p.visual_review_items.length})</span>`
+                : '';
+            const errorHtml = p.status === 'error'
+                ? `<div style="font-size: 0.78rem; color: var(--color-error); margin-top: 0.25rem;">✗ ${escapeHtml(p.error || 'Falha nesta página')}</div>`
+                : '';
+
+            return `
+                <div style="padding: 0.75rem 0.9rem; border-radius: 8px; background: var(--color-input); border: 1px solid var(--color-border);">
+                    <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.5rem;">
+                        <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem;">
+                            <strong style="color: var(--color-text); font-size: 0.88rem;">PDF pág. ${p.pdf_page}</strong>
+                            <span style="font-family: var(--font-mono); font-size: 0.76rem; color: var(--color-text-muted);">Impressa: ${printedLabel}</span>
+                            <span style="font-size: 0.72rem; padding: 0.12rem 0.4rem; border-radius: 6px; background: var(--color-bg); color: var(--color-text-muted);">${escapeHtml(p.page_type)}</span>
+                            ${reviewBadge}
+                        </div>
+                        <div style="display: flex; flex-wrap: wrap; gap: 0.35rem;">
+                            ${p.markdown_file ? `<a href="${baseFileUrl}${encodeURIComponent(p.markdown_file).replace(/%2F/g, '/')}" target="_blank" class="btn btn-dark" style="font-size: 0.72rem; padding: 0.25rem 0.5rem;">📄 MD</a>` : ''}
+                            ${p.image_file ? `<a href="${baseFileUrl}${encodeURIComponent(p.image_file).replace(/%2F/g, '/')}" target="_blank" class="btn btn-dark" style="font-size: 0.72rem; padding: 0.25rem 0.5rem;">👁 PNG</a>` : ''}
+                        </div>
+                    </div>
+                    ${headingsHtml}
+                    ${captionsHtml}
+                    ${errorHtml}
+                    ${p.text_preview ? `<div style="font-size: 0.76rem; color: var(--color-text-muted); margin-top: 0.3rem; line-height: 1.4;">${escapeHtml(p.text_preview.slice(0, 220))}${p.text_preview.length > 220 ? '…' : ''}</div>` : ''}
+                    ${(figLinks || tabLinks) ? `<div style="display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.45rem;">${figLinks} ${tabLinks}</div>` : ''}
+                </div>
+            `;
+        }).join('');
+    }
+
+    document.getElementById('agent-search-q').addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            searchCurrentAgentPackage();
+        }
+    });
+
+    document.getElementById('agent-prep-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const file = document.getElementById('agent-prep-file').files[0];
+        if (!file) {
+            alert('Por favor, selecione um arquivo PDF.');
+            return;
+        }
+
+        document.getElementById('agent-prep-loading').classList.remove('hidden');
+        document.getElementById('agent-prep-button-text').textContent = 'Enviando e processando...';
+        document.getElementById('agent-prep-submit-btn').disabled = true;
+        document.getElementById('agent-prep-result').innerHTML = '';
+
+        try {
+            const formData = new FormData();
+            formData.append('file', file);
+            formData.append('csrf_token', getCsrfToken());
+
+            const response = await fetch('/api/agent-prep/jobs', {
+                method: 'POST',
+                headers: { 'X-CSRF-Token': getCsrfToken() },
+                body: formData
+            });
+
+            if (!response.ok) {
+                const msg = await extractErrorMessage(response, 'Erro ao iniciar preparação do PDF');
+                throw new Error(msg);
+            }
+
+            const job = await response.json();
+            updateAgentProgressUI(job);
+            monitorAgentJob(job.job_id);
+        } catch (error) {
+            document.getElementById('agent-prep-loading').classList.add('hidden');
+            document.getElementById('agent-prep-button-text').textContent = '🤖 Preparar PDF para Agentes';
+            document.getElementById('agent-prep-submit-btn').disabled = false;
+            document.getElementById('agent-prep-result').innerHTML = `
+                <div class="alert alert-error" style="margin-bottom: 0;">
+                    <span>✗ Erro: ${escapeHtml(error.message)}</span>
+                </div>`;
         }
     });
 </script>

@@ -70,6 +70,17 @@ def get_letterhead_path() -> Path:
     return get_uploads_dir() / "default_letterhead.pdf"
 
 
+def get_agent_packages_dir() -> Path:
+    """Resolve o diretório persistente para pacotes preparados para agentes (AGENT_PACKAGES_DIR)."""
+    packages_env = os.getenv("AGENT_PACKAGES_DIR")
+    if packages_env:
+        path = Path(packages_env)
+    else:
+        path = resolve_data_dir() / "agent_packages"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
 DB_FILE = resolve_database_file()
 DATABASE_URL = f"sqlite:///{DB_FILE.resolve()}"
 
@@ -165,6 +176,7 @@ def init_storage():
     try:
         target_path = get_letterhead_path()
         target_path.parent.mkdir(parents=True, exist_ok=True)
+        get_agent_packages_dir()
     except Exception as exc:
         raise RuntimeError(
             f"Falha crítica ao inicializar diretório persistente de armazenamento ({type(exc).__name__}). "

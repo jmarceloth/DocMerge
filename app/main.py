@@ -13,7 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
-from app.routers import merge, combine, optimize, letterhead, auth, admin
+from app.routers import merge, combine, optimize, letterhead, auth, admin, agent_prep
 from app.database import init_db, User
 from app.middleware import AuthMiddleware
 from app.auth import SECRET_KEY, BASE_URL, IS_PRODUCTION, require_login
@@ -88,6 +88,7 @@ app.include_router(merge.router, prefix="/api/merge", tags=["merge"])
 app.include_router(combine.router, prefix="/api/combine", tags=["combine"])
 app.include_router(optimize.router, prefix="/api/optimize", tags=["optimize"])
 app.include_router(letterhead.router)
+app.include_router(agent_prep.router)
 
 
 @app.get("/", response_class=HTMLResponse)

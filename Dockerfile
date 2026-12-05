@@ -2,11 +2,13 @@ FROM python:3.11-slim
 
 WORKDIR /app
 
-# Instalar dependências de sistema necessárias ao PyMuPDF e healthcheck do Coolify
+# Instalar dependências de sistema necessárias ao PyMuPDF, OCR local em português e healthcheck do Coolify
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     libmupdf-dev \
     mupdf-tools \
+    tesseract-ocr \
+    tesseract-ocr-por \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
@@ -21,7 +23,7 @@ COPY gerenciar_usuarios.py ./
 # Criar diretórios persistentes e usuário sem privilégios (UID 1000 / GID 1000)
 RUN groupadd -g 1000 appuser && \
     useradd -m -u 1000 -g 1000 appuser && \
-    mkdir -p /app/data/uploads /app/app/uploads && \
+    mkdir -p /app/data/uploads /app/data/agent_packages /app/app/uploads && \
     chown -R appuser:appuser /app && \
     chmod -R 755 /app/app/static && \
     chmod -R 775 /app/data /app/app/uploads
