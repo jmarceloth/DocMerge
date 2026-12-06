@@ -45,6 +45,7 @@ def _enrich_job_payload(job: dict) -> dict:
     enriched = dict(job)
     enriched["links"] = {
         "status": f"/api/agent-prep/jobs/{job_id}",
+        "cancel": f"/api/agent-prep/jobs/{job_id}/cancel",
         "index": f"/api/agent-prep/jobs/{job_id}/index",
         "files": f"/api/agent-prep/jobs/{job_id}/files",
         "zip": f"/api/agent-prep/jobs/{job_id}/zip",
@@ -206,6 +207,21 @@ async def download_agent_prep_zip(
         media_type="application/zip",
         filename=download_name,
     )
+
+
+@router.post("/jobs/{job_id}/cancel")
+async def cancel_agent_prep_job(
+    job_id: str,
+    current_user: User = Depends(require_api_write_access),
+):
+    """Solicita parada de um processamento em andamento (ou libera job órfão imediatamente)."""
+    try:
+        job = agent_prep_manager.cancel_job(job_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return JSONResponse(content=_enrich_job_payload(job))
 
 
 @router.delete("/jobs/{job_id}")

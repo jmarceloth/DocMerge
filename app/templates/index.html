@@ -310,7 +310,10 @@
         <div id="agent-prep-progress-box" class="hidden" style="margin-top: 1.2rem; padding: 1rem; border-radius: 10px; background: var(--color-input); border: 1px solid var(--color-border);">
             <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; margin-bottom: 0.5rem;">
                 <strong id="agent-prep-progress-stage" style="font-size: 0.9rem; color: var(--color-yellow);">Iniciando...</strong>
-                <span id="agent-prep-progress-counter" style="font-family: var(--font-mono); font-size: 0.85rem; color: var(--color-text);">0 / 0 (0%)</span>
+                <div style="display: flex; align-items: center; gap: 0.6rem;">
+                    <span id="agent-prep-progress-counter" style="font-family: var(--font-mono); font-size: 0.85rem; color: var(--color-text);">0 / 0 (0%)</span>
+                    <button type="button" id="agent-prep-stop-btn" class="btn btn-danger hidden" style="font-size: 0.74rem; padding: 0.25rem 0.6rem;" onclick="cancelActiveAgentJob()">⏹ Parar</button>
+                </div>
             </div>
             <div style="width: 100%; height: 10px; border-radius: 999px; background: var(--color-bg); overflow: hidden; border: 1px solid var(--color-border);">
                 <div id="agent-prep-progress-bar" style="width: 0%; height: 100%; background: var(--color-yellow); transition: width 0.25s ease;"></div>
@@ -848,7 +851,12 @@
             }
             listEl.innerHTML = jobs.map(j => {
                 const st = j.status;
-                const badgeColor = st === 'completed' ? 'var(--color-success)' : (st === 'completed_with_warnings' ? 'var(--color-warning)' : (st === 'failed' ? 'var(--color-error)' : 'var(--color-yellow)'));
+                const isRunning = st === 'processing' || st === 'queued' || st === 'cancelling';
+                const badgeColor =
+                    st === 'completed' ? 'var(--color-success)'
+                    : (st === 'completed_with_warnings' || st === 'interrupted' || st === 'cancelled' || st === 'cancelling'
+                        ? 'var(--color-warning)'
+                        : (st === 'failed' ? 'var(--color-error)' : 'var(--color-yellow)'));
                 const s = j.summary || {};
                 const canExplore = st === 'completed' || st === 'completed_with_warnings';
                 return `
@@ -862,13 +870,45 @@
                         <div style="display: flex; flex-wrap: wrap; gap: 0.4rem;">
                             ${canExplore ? `<button type="button" onclick="openAgentPackage('${escapeHtml(j.job_id)}')" class="btn btn-dark" style="font-size: 0.76rem; padding: 0.35rem 0.65rem;">🔍 Consultar</button>` : ''}
                             ${j.zip_ready ? `<a href="${escapeHtml(j.links.zip)}" class="btn btn-primary" style="font-size: 0.76rem; padding: 0.35rem 0.65rem;">⬇ ZIP</a>` : ''}
-                            ${st === 'processing' || st === 'queued' ? `<button type="button" onclick="monitorAgentJob('${escapeHtml(j.job_id)}')" class="btn btn-dark" style="font-size: 0.76rem; padding: 0.35rem 0.65rem;">⏳ Acompanhar</button>` : `<button type="button" onclick="deleteAgentPackage('${escapeHtml(j.job_id)}')" class="btn btn-danger" style="font-size: 0.76rem; padding: 0.35rem 0.65rem;">🗑</button>`}
+                            ${isRunning
+                                ? `<button type="button" onclick="monitorAgentJob('${escapeHtml(j.job_id)}')" class="btn btn-dark" style="font-size: 0.76rem; padding: 0.35rem 0.65rem;">⏳ Acompanhar</button>
+                                   <button type="button" onclick="cancelAgentPackage('${escapeHtml(j.job_id)}')" class="btn btn-danger" style="font-size: 0.76rem; padding: 0.35rem 0.65rem;">⏹ Parar</button>`
+                                : `<button type="button" onclick="deleteAgentPackage('${escapeHtml(j.job_id)}')" class="btn btn-danger" style="font-size: 0.76rem; padding: 0.35rem 0.65rem;">🗑</button>`}
                         </div>
                     </div>
                 `;
             }).join('');
         } catch (err) {
             listEl.innerHTML = `<span style="color: var(--color-error);">Erro ao carregar pacotes: ${escapeHtml(err.message)}</span>`;
+        }
+    }
+
+    let monitoredAgentJobId = null;
+
+    async function cancelAgentPackage(jobId) {
+        if (!confirm('Deseja parar o processamento deste PDF?')) return;
+        try {
+            const resp = await fetch(`/api/agent-prep/jobs/${encodeURIComponent(jobId)}/cancel`, {
+                method: 'POST',
+                headers: { 'X-CSRF-Token': getCsrfToken() }
+            });
+            if (!resp.ok) {
+                const msg = await extractErrorMessage(resp, 'Erro ao parar processamento');
+                throw new Error(msg);
+            }
+            const job = await resp.json();
+            if (monitoredAgentJobId === jobId) {
+                updateAgentProgressUI(job);
+            }
+            await loadAgentPrepJobs();
+        } catch (err) {
+            alert('Erro: ' + err.message);
+        }
+    }
+
+    function cancelActiveAgentJob() {
+        if (monitoredAgentJobId) {
+            cancelAgentPackage(monitoredAgentJobId);
         }
     }
 
@@ -899,6 +939,16 @@
         document.getElementById('agent-prep-progress-stage').textContent = job.current_stage || job.status;
         document.getElementById('agent-prep-progress-counter').textContent = `${job.processed_pages || 0} / ${job.total_pages || 0} (${job.percent || 0}%)`;
         document.getElementById('agent-prep-progress-bar').style.width = `${Math.min(100, Math.max(0, job.percent || 0))}%`;
+        const stopBtn = document.getElementById('agent-prep-stop-btn');
+        if (job.status === 'processing' || job.status === 'queued') {
+            stopBtn.classList.remove('hidden');
+            stopBtn.disabled = false;
+        } else if (job.status === 'cancelling') {
+            stopBtn.classList.remove('hidden');
+            stopBtn.disabled = true;
+        } else {
+            stopBtn.classList.add('hidden');
+        }
         const s = job.summary || {};
         document.getElementById('agent-prep-progress-meta').textContent =
             `Páginas OK: ${s.pages_ok || 0} | Escaneadas: ${s.pages_scanned || 0} | Mistas: ${s.pages_mixed || 0} | Tabelas: ${s.tables_total || 0} | Figuras: ${s.figures_total || 0} | Fundos ignorados: ${s.background_images_ignored || 0}`;
@@ -915,6 +965,7 @@
     }
 
     function monitorAgentJob(jobId) {
+        monitoredAgentJobId = jobId;
         if (agentPollTimer) {
             clearInterval(agentPollTimer);
             agentPollTimer = null;
@@ -929,6 +980,7 @@
                 if (job.status === 'completed' || job.status === 'completed_with_warnings') {
                     clearInterval(agentPollTimer);
                     agentPollTimer = null;
+                    monitoredAgentJobId = null;
                     document.getElementById('agent-prep-loading').classList.add('hidden');
                     document.getElementById('agent-prep-button-text').textContent = '🤖 Preparar PDF para Agentes';
                     document.getElementById('agent-prep-submit-btn').disabled = false;
@@ -938,15 +990,18 @@
                         </div>`;
                     await loadAgentPrepJobs();
                     await openAgentPackage(jobId);
-                } else if (job.status === 'failed') {
+                } else if (job.status === 'failed' || job.status === 'cancelled' || job.status === 'interrupted') {
                     clearInterval(agentPollTimer);
                     agentPollTimer = null;
+                    monitoredAgentJobId = null;
                     document.getElementById('agent-prep-loading').classList.add('hidden');
                     document.getElementById('agent-prep-button-text').textContent = '🤖 Preparar PDF para Agentes';
                     document.getElementById('agent-prep-submit-btn').disabled = false;
+                    const cls = job.status === 'failed' ? 'alert-error' : '';
+                    const styleExtra = job.status === 'failed' ? '' : 'background: var(--color-warning-bg); border: 1px solid var(--color-warning-border); color: var(--color-text);';
                     document.getElementById('agent-prep-result').innerHTML = `
-                        <div class="alert alert-error" style="margin-bottom: 0;">
-                            <span>✗ Erro: ${escapeHtml(job.error || 'Falha no processamento do PDF')}</span>
+                        <div class="alert ${cls}" style="margin-bottom: 0; ${styleExtra}">
+                            <span>${job.status === 'failed' ? '✗ Erro:' : '⏹'} ${escapeHtml(job.error || job.current_stage || 'Processamento encerrado')}</span>
                         </div>`;
                     await loadAgentPrepJobs();
                 }
@@ -1118,6 +1173,7 @@
 
             const job = await response.json();
             updateAgentProgressUI(job);
+            await loadAgentPrepJobs();
             monitorAgentJob(job.job_id);
         } catch (error) {
             document.getElementById('agent-prep-loading').classList.add('hidden');

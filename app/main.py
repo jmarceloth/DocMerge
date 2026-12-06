@@ -17,12 +17,14 @@ from app.routers import merge, combine, optimize, letterhead, auth, admin, agent
 from app.database import init_db, User
 from app.middleware import AuthMiddleware
 from app.auth import SECRET_KEY, BASE_URL, IS_PRODUCTION, require_login
+from app.services.agent_prep_service import agent_prep_manager
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Inicialização segura do banco de dados SQLite e diretórios persistentes no startup."""
+    """Inicialização segura do banco de dados SQLite, diretórios persistentes e reconciliação de jobs no startup."""
     init_db()
+    agent_prep_manager.reconcile_orphaned_jobs()
     yield
 
 

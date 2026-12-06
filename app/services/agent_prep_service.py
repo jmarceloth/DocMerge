@@ -26,6 +26,7 @@ import re
 import shutil
 import tempfile
 import threading
+import time
 import unicodedata
 import uuid
 import zipfile
@@ -111,7 +112,14 @@ def _atomic_write_json(path: Path, payload: dict) -> None:
             tmp_path = tmp.name
             json.dump(payload, tmp, ensure_ascii=False, indent=2)
             tmp.flush()
-        os.replace(tmp_path, path)
+        for attempt in range(5):
+            try:
+                os.replace(tmp_path, path)
+                break
+            except PermissionError:
+                if attempt == 4:
+                    raise
+                time.sleep(0.02)
     finally:
         if tmp_path and os.path.exists(tmp_path):
             try:
@@ -1360,6 +1368,71 @@ class AgentPrepManager:
         self._ocr_service = ocr_service or OCRService()
         self._lock = threading.Lock()
         self._active_threads: Dict[str, threading.Thread] = {}
+        self._cancel_events: Dict[str, threading.Event] = {}
+
+    def _is_job_running(self, job_id: str) -> bool:
+        with self._lock:
+            t = self._active_threads.get(job_id)
+            return t is not None and t.is_alive()
+
+    def _read_raw_status(self, job_id: str) -> dict:
+        job_dir = self._job_dir(job_id)
+        status_file = job_dir / "job_status.json"
+        if not status_file.exists():
+            raise FileNotFoundError("Pacote não encontrado.")
+        for attempt in range(5):
+            try:
+                return json.loads(status_file.read_text(encoding="utf-8"))
+            except (PermissionError, json.JSONDecodeError):
+                if attempt == 4:
+                    raise
+                time.sleep(0.02)
+        raise FileNotFoundError("Pacote não encontrado.")
+
+    def _reconcile_if_orphaned(self, job_id: str, data: dict) -> dict:
+        """
+        Se um job ficou marcado como 'queued', 'processing' ou 'cancelling' no disco,
+        mas não existe nenhuma thread ativa neste processo (ex.: após reinício/redeploy
+        do container), marca-o automaticamente como 'interrupted' para liberar exclusão.
+        """
+        st = data.get("status")
+        if st in ("queued", "processing", "cancelling") and not self._is_job_running(job_id):
+            processed = data.get("processed_pages", 0)
+            total = data.get("total_pages", 0)
+            data["status"] = "interrupted"
+            data["current_stage"] = f"Interrompido na página {processed} de {total} (reinício do servidor)."
+            data["error"] = (
+                "O processamento foi interrompido por um reinício ou redeploy do servidor antes de concluir. "
+                "Você pode excluir este pacote e enviar o PDF novamente."
+            )
+            data["updated_at"] = _now_iso()
+            try:
+                _atomic_write_json(self._job_dir(job_id) / "job_status.json", data)
+            except Exception:
+                pass
+        return data
+
+    def reconcile_orphaned_jobs(self) -> int:
+        """Varre pacotes no startup do servidor e marca jobs órfãos como interrompidos."""
+        base = get_agent_packages_dir()
+        if not base.exists():
+            return 0
+        fixed = 0
+        for entry in base.iterdir():
+            if not entry.is_dir():
+                continue
+            status_file = entry / "job_status.json"
+            if not status_file.exists():
+                continue
+            try:
+                data = json.loads(status_file.read_text(encoding="utf-8"))
+                before = data.get("status")
+                updated = self._reconcile_if_orphaned(entry.name, data)
+                if updated.get("status") != before:
+                    fixed += 1
+            except Exception:
+                continue
+        return fixed
 
     @property
     def ocr_service(self) -> OCRService:
@@ -1473,6 +1546,7 @@ class AgentPrepManager:
         }
         _atomic_write_json(job_dir / "job_status.json", status_payload)
 
+        cancel_event = threading.Event()
         if run_async:
             thread = threading.Thread(
                 target=self._run_job_safe,
@@ -1482,19 +1556,20 @@ class AgentPrepManager:
             )
             with self._lock:
                 self._active_threads[job_id] = thread
+                self._cancel_events[job_id] = cancel_event
             thread.start()
         else:
+            with self._lock:
+                self._active_threads[job_id] = threading.current_thread()
+                self._cancel_events[job_id] = cancel_event
             self._run_job_safe(job_id, page_hook)
             status_payload = self.get_job_status(job_id)
 
         return status_payload
 
     def get_job_status(self, job_id: str) -> dict:
-        job_dir = self._job_dir(job_id)
-        status_file = job_dir / "job_status.json"
-        if not status_file.exists():
-            raise FileNotFoundError("Pacote não encontrado.")
-        return json.loads(status_file.read_text(encoding="utf-8"))
+        data = self._read_raw_status(job_id)
+        return self._reconcile_if_orphaned(job_id, data)
 
     def list_jobs(self, limit: int = 30) -> List[dict]:
         base = get_agent_packages_dir()
@@ -1509,11 +1584,42 @@ class AgentPrepManager:
                 continue
             try:
                 data = json.loads(status_file.read_text(encoding="utf-8"))
+                data = self._reconcile_if_orphaned(entry.name, data)
                 jobs.append(data)
             except Exception:
                 continue
         jobs.sort(key=lambda item: item.get("created_at") or "", reverse=True)
         return jobs[:limit]
+
+    def cancel_job(self, job_id: str) -> dict:
+        """Solicita cancelamento de um job em andamento (ou encerra imediatamente se órfão)."""
+        job_dir = self._job_dir(job_id)
+        data = self._read_raw_status(job_id)
+        st = data.get("status")
+
+        if st in ("completed", "completed_with_warnings", "failed", "cancelled", "interrupted"):
+            return data
+
+        with self._lock:
+            ev = self._cancel_events.get(job_id)
+            t = self._active_threads.get(job_id)
+            is_running = t is not None and t.is_alive()
+
+        if is_running and ev is not None:
+            ev.set()
+            data["status"] = "cancelling"
+            data["current_stage"] = "Cancelando processamento..."
+            data["updated_at"] = _now_iso()
+            _atomic_write_json(job_dir / "job_status.json", data)
+            return data
+
+        # Job órfão sem thread viva -> marca como cancelado imediatamente
+        data["status"] = "cancelled"
+        data["current_stage"] = "Processamento interrompido/cancelado."
+        data["error"] = "Processamento cancelado pelo usuário (job sem processo ativo)."
+        data["updated_at"] = _now_iso()
+        _atomic_write_json(job_dir / "job_status.json", data)
+        return data
 
     def delete_job(self, job_id: str) -> None:
         job_dir = self._job_dir(job_id)
@@ -1521,8 +1627,11 @@ class AgentPrepManager:
             raise FileNotFoundError("Pacote não encontrado.")
         with self._lock:
             t = self._active_threads.get(job_id)
-            if t is not None and t.is_alive():
-                raise RuntimeError("Não é possível remover um pacote enquanto o processamento ainda está em andamento.")
+            is_running = t is not None and t.is_alive()
+        if is_running:
+            raise RuntimeError(
+                "Este pacote ainda está em processamento. Clique em 'Parar' primeiro e aguarde alguns segundos para excluir."
+            )
         shutil.rmtree(job_dir)
 
     def get_job_index(
@@ -1670,10 +1779,25 @@ class AgentPrepManager:
         finally:
             with self._lock:
                 self._active_threads.pop(job_id, None)
+                self._cancel_events.pop(job_id, None)
+
+    def _is_cancelled(self, job_id: str) -> bool:
+        with self._lock:
+            ev = self._cancel_events.get(job_id)
+            return ev is not None and ev.is_set()
+
+    def _mark_cancelled(self, job_dir: Path, status: dict) -> None:
+        status["status"] = "cancelled"
+        status["current_stage"] = (
+            f"Cancelado pelo usuário na página {status.get('processed_pages', 0)} de {status.get('total_pages', 0)}."
+        )
+        status["error"] = "Processamento cancelado pelo usuário."
+        status["updated_at"] = _now_iso()
+        _atomic_write_json(job_dir / "job_status.json", status)
 
     def _process_job(self, job_id: str, page_hook: Optional[Callable[[int], None]] = None) -> None:
         job_dir = self._job_dir(job_id)
-        status = self.get_job_status(job_id)
+        status = self._read_raw_status(job_id)
         source_pdf_path = job_dir / "source.pdf"
         ocr_status: OCRStatus = self._ocr_service.get_status()
 
@@ -1715,6 +1839,10 @@ class AgentPrepManager:
             _atomic_write_json(job_dir / "job_status.json", status)
 
             for idx in range(total_pages):
+                if self._is_cancelled(job_id):
+                    self._mark_cancelled(job_dir, status)
+                    return
+
                 pdf_page_num = idx + 1
                 printed_info = printed_pages_map.get(
                     pdf_page_num,
@@ -1847,6 +1975,11 @@ class AgentPrepManager:
             except Exception:
                 pass
             gc.collect()
+
+        # Verifica cancelamento antes de consolidar arquivos e ZIP
+        if self._is_cancelled(job_id):
+            self._mark_cancelled(job_dir, status)
+            return
 
         # Montagem incremental de document.md lendo os arquivos individuais de página em disco
         status["current_stage"] = "Consolidando document.md, index.json e pacote ZIP..."

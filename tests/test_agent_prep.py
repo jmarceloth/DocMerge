@@ -358,6 +358,94 @@ def test_reconstruct_table_with_narrow_edge_cells_does_not_raise_index_error():
         doc.close()
 
 
+def test_orphaned_processing_job_is_reconciled_and_deletable(tmp_path, monkeypatch):
+    """Job preso em 'processing' no disco sem thread ativa (ex.: após redeploy) vira 'interrupted' e pode ser excluído."""
+    import json
+
+    packages_dir = tmp_path / "packages"
+    orphan_dir = packages_dir / "pkg_20261205_223000_deadbeef"
+    orphan_dir.mkdir(parents=True, exist_ok=True)
+    (orphan_dir / "job_status.json").write_text(
+        json.dumps(
+            {
+                "job_id": "pkg_20261205_223000_deadbeef",
+                "original_filename": "arquivo_interrompido.pdf",
+                "status": "processing",
+                "created_at": "2026-12-05T22:30:00+00:00",
+                "updated_at": "2026-12-05T22:35:00+00:00",
+                "total_pages": 350,
+                "processed_pages": 273,
+                "percent": 78.0,
+                "current_stage": "Processando página 274 de 350...",
+                "summary": {},
+                "zip_ready": False,
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("AGENT_PACKAGES_DIR", str(packages_dir))
+
+    mgr = AgentPrepManager(ocr_service=OCRService(custom_status=OCRStatus(available=False, message="OCR off")))
+    fixed = mgr.reconcile_orphaned_jobs()
+    assert fixed == 1
+
+    st = mgr.get_job_status("pkg_20261205_223000_deadbeef")
+    assert st["status"] == "interrupted"
+    assert "reinício" in (st.get("error") or "").lower()
+
+    # Deve permitir exclusão imediata
+    mgr.delete_job("pkg_20261205_223000_deadbeef")
+    assert not orphan_dir.exists()
+
+
+def test_cancel_running_job_stops_processing_and_allows_delete(tmp_path, monkeypatch):
+    """Cancelar um job em andamento interrompe o loop de páginas, marca 'cancelled' e permite excluir."""
+    import threading
+
+    monkeypatch.setenv("AGENT_PACKAGES_DIR", str(tmp_path / "packages"))
+
+    doc = fitz.open()
+    try:
+        for i in range(1, 11):
+            p = doc.new_page(width=595, height=842)
+            p.insert_text(fitz.Point(72, 100), f"Pagina {i}", fontsize=12)
+        pdf_bytes = doc.tobytes()
+    finally:
+        doc.close()
+
+    started_page_2 = threading.Event()
+    allow_continue = threading.Event()
+
+    def slow_hook(pno: int):
+        if pno == 2:
+            started_page_2.set()
+            allow_continue.wait(timeout=5.0)
+
+    mgr = AgentPrepManager(ocr_service=OCRService(custom_status=OCRStatus(available=False, message="OCR off")))
+    job = mgr.create_job(pdf_bytes, "cancelavel.pdf", run_async=True, page_hook=slow_hook)
+    job_id = job["job_id"]
+
+    assert started_page_2.wait(timeout=5.0)
+    res_cancel = mgr.cancel_job(job_id)
+    assert res_cancel["status"] in ("cancelling", "cancelled")
+    allow_continue.set()
+
+    final_st = None
+    for _ in range(100):
+        st = mgr.get_job_status(job_id)
+        if st["status"] == "cancelled":
+            final_st = st
+            break
+        time.sleep(0.05)
+
+    assert final_st is not None
+    assert final_st["status"] == "cancelled"
+    assert final_st["processed_pages"] < 10
+
+    mgr.delete_job(job_id)
+    assert mgr.list_jobs() == []
+
+
 # ==============================================================================
 # 2. Testes HTTP / API Autenticada + Segurança + Downloads Individuais e ZIP
 # ==============================================================================
@@ -496,7 +584,15 @@ def test_agent_prep_api_end_to_end_security_and_downloads(api_env):
         assert "index.json" in zf.namelist()
         assert "document.md" in zf.namelist()
 
-    # 8. Remoção do pacote exige CSRF
+    # 8. Cancelamento e remoção do pacote exigem CSRF
+    assert client.post(f"/api/agent-prep/jobs/{job_id}/cancel", cookies=cookies).status_code == 403
+    res_cancel = client.post(
+        f"/api/agent-prep/jobs/{job_id}/cancel",
+        headers={"X-CSRF-Token": csrf_token},
+        cookies=cookies,
+    )
+    assert res_cancel.status_code == 200
+
     assert client.delete(f"/api/agent-prep/jobs/{job_id}", cookies=cookies).status_code == 403
     res_del = client.delete(
         f"/api/agent-prep/jobs/{job_id}",
