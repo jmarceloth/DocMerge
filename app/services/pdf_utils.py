@@ -29,8 +29,25 @@ def get_max_combine_files() -> int:
 
 
 def get_max_pdf_pages() -> int:
-    """Retorna o número máximo de páginas permitido por operação (padrão: 300)."""
+    """Retorna o número máximo de páginas permitido por operação síncrona (padrão: 300)."""
     return max(1, int(os.getenv("MAX_PDF_PAGES", "300")))
+
+
+def get_max_agent_prep_pages() -> int:
+    """Retorna o número máximo de páginas para 'Preparar PDF para agentes' (padrão: 1000)."""
+    default_pages = max(1000, get_max_pdf_pages())
+    env_val = os.getenv("AGENT_PREP_MAX_PAGES")
+    if env_val is not None and env_val.strip():
+        return max(1, int(env_val))
+    return default_pages
+
+
+def get_max_agent_prep_file_bytes() -> int:
+    """Retorna o limite máximo por arquivo para 'Preparar PDF para agentes' (padrão: 100 MB)."""
+    default_mb = max(100.0, float(os.getenv("MAX_UPLOAD_FILE_SIZE_MB", "25")))
+    env_val = os.getenv("AGENT_PREP_MAX_FILE_SIZE_MB")
+    mb = float(env_val) if (env_val is not None and env_val.strip()) else default_mb
+    return int(max(0.0001, mb) * 1024 * 1024)
 
 
 def validate_pdf_bytes(

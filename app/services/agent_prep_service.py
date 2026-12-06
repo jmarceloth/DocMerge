@@ -122,12 +122,14 @@ def _atomic_write_json(path: Path, payload: dict) -> None:
 
 def _sanitize_filename(filename: str) -> str:
     base = Path(filename or "documento.pdf").name
-    cleaned = re.sub(r"[^A-Za-z0-9._\- ]+", "_", base).strip()
+    # Remove apenas caracteres de controle e caracteres inválidos em sistemas de arquivos, preservando acentos
+    cleaned = re.sub(r'[\x00-\x1f<>:"/\\|?*]+', "_", base).strip()
+    cleaned = re.sub(r"\s+", " ", cleaned)
     if not cleaned:
         cleaned = "documento.pdf"
     if not cleaned.lower().endswith(".pdf"):
         cleaned += ".pdf"
-    return cleaned[:140]
+    return cleaned[:160]
 
 
 def _normalize_search_text(text: str) -> str:
@@ -826,6 +828,13 @@ def _reconstruct_table_structure(page: fitz.Page, table_obj: Any) -> dict:
         c1 = _nearest_index(col_edges, x1)
         r0 = _nearest_index(row_edges, y0)
         r1 = _nearest_index(row_edges, y1)
+
+        # Descarta micro-células/filetes degenerados colapsados na mesma borda (ou além da última borda)
+        if c0 >= n_cols or r0 >= n_rows or c1 <= c0 or r1 <= r0:
+            continue
+
+        c0 = max(0, min(c0, n_cols - 1))
+        r0 = max(0, min(r0, n_rows - 1))
         c1 = max(c0 + 1, min(c1, n_cols))
         r1 = max(r0 + 1, min(r1, n_rows))
         key = (r0, c0, r1, c1)
@@ -1321,6 +1330,8 @@ def _render_clip_png(page: fitz.Page, clip_rect: fitz.Rect, out_path: Path, dpi:
         min(p_rect.x1, clip_rect.x1 + padding),
         min(p_rect.y1, clip_rect.y1 + padding),
     )
+    if padded.is_empty or padded.width < 1.0 or padded.height < 1.0:
+        padded = fitz.Rect(p_rect)
     zoom = dpi / 72.0
     pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), clip=padded, alpha=False)
     try:
@@ -1355,14 +1366,14 @@ class AgentPrepManager:
         return self._ocr_service
 
     def get_capabilities(self) -> dict:
-        from app.services.pdf_utils import get_max_pdf_pages, get_max_upload_file_bytes
+        from app.services.pdf_utils import get_max_agent_prep_file_bytes, get_max_agent_prep_pages
 
         ocr_status = self._ocr_service.get_status()
         return {
             "ocr": ocr_status.to_dict(),
             "limits": {
-                "max_upload_file_size_mb": round(get_max_upload_file_bytes() / (1024 * 1024), 1),
-                "max_pdf_pages": get_max_pdf_pages(),
+                "max_upload_file_size_mb": round(get_max_agent_prep_file_bytes() / (1024 * 1024), 1),
+                "max_pdf_pages": get_max_agent_prep_pages(),
             },
             "rendering": {
                 "page_dpi": get_page_render_dpi(),
@@ -2057,25 +2068,40 @@ class AgentPrepManager:
             img_rel = f"assets/tables/{table_id}.png"
             _render_clip_png(page, tb_rect, job_dir / img_rel, dpi=crop_dpi, padding=8.0)
 
-            structure = _reconstruct_table_structure(page, tab)
             html_rel: Optional[str] = None
             csv_rel: Optional[str] = None
             structured_available = False
-
-            if structure.get("ok"):
-                html_rel = f"assets/tables/{table_id}.html"
-                csv_rel = f"assets/tables/{table_id}.csv"
-                html_content = _render_table_html(
-                    structure=structure,
-                    caption=caption_text,
-                    context_notes=context_notes,
-                    pdf_page=pdf_page_num,
-                    printed_page=printed_page,
-                )
-                csv_content = _render_table_csv(structure)
-                (job_dir / html_rel).write_text(html_content, encoding="utf-8")
-                (job_dir / csv_rel).write_text(csv_content, encoding="utf-8-sig")
-                structured_available = True
+            try:
+                structure = _reconstruct_table_structure(page, tab)
+                if structure.get("ok"):
+                    html_rel = f"assets/tables/{table_id}.html"
+                    csv_rel = f"assets/tables/{table_id}.csv"
+                    html_content = _render_table_html(
+                        structure=structure,
+                        caption=caption_text,
+                        context_notes=context_notes,
+                        pdf_page=pdf_page_num,
+                        printed_page=printed_page,
+                    )
+                    csv_content = _render_table_csv(structure)
+                    (job_dir / html_rel).write_text(html_content, encoding="utf-8")
+                    (job_dir / csv_rel).write_text(csv_content, encoding="utf-8-sig")
+                    structured_available = True
+            except Exception as tab_exc:
+                html_rel = None
+                csv_rel = None
+                structured_available = False
+                structure = {
+                    "ok": False,
+                    "n_rows": getattr(tab, "row_count", 0),
+                    "n_cols": getattr(tab, "col_count", 0),
+                    "confidence": "low",
+                    "needs_visual_review": True,
+                    "review_reasons": [
+                        f"Não foi possível reconstruir a grade estruturada ({type(tab_exc).__name__}); "
+                        "utilize a imagem legível da tabela para conferência visual."
+                    ],
+                }
 
             table_entry = {
                 "id": table_id,

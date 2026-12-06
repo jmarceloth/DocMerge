@@ -325,6 +325,39 @@ def test_agent_prep_partial_page_failure_preserves_other_pages(tmp_path, monkeyp
     assert mgr.resolve_job_file(job["job_id"], "package.zip").exists()
 
 
+def test_reconstruct_table_with_narrow_edge_cells_does_not_raise_index_error():
+    """Regressão para tabelas com borda/filete estreito (<=3pt) na última coluna/linha."""
+    from types import SimpleNamespace
+    from app.services.agent_prep_service import _reconstruct_table_structure
+
+    doc = fitz.open()
+    try:
+        page = doc.new_page(width=595, height=842)
+        page.insert_text(fitz.Point(75, 115), "Col1", fontsize=10)
+        page.insert_text(fitz.Point(205, 115), "Col2", fontsize=10)
+        page.insert_text(fitz.Point(75, 145), "Val1", fontsize=10)
+        page.insert_text(fitz.Point(205, 145), "Val2", fontsize=10)
+
+        # Simula um Table do PyMuPDF com uma célula estreita de 2pt na borda direita e 1.5pt na borda inferior
+        fake_table = SimpleNamespace(
+            bbox=(70.0, 100.0, 322.0, 161.5),
+            row_count=3,
+            col_count=3,
+            rows=[
+                SimpleNamespace(cells=[(70.0, 100.0, 200.0, 130.0), (200.0, 100.0, 320.0, 130.0), (320.0, 100.0, 322.0, 130.0)]),
+                SimpleNamespace(cells=[(70.0, 130.0, 200.0, 160.0), (200.0, 130.0, 320.0, 160.0), (320.0, 130.0, 322.0, 160.0)]),
+                SimpleNamespace(cells=[(70.0, 160.0, 200.0, 161.5), (200.0, 160.0, 320.0, 161.5), (320.0, 160.0, 322.0, 161.5)]),
+            ],
+        )
+
+        structure = _reconstruct_table_structure(page, fake_table)
+        assert structure["ok"] is True
+        assert structure["n_rows"] == 2
+        assert structure["n_cols"] == 2
+    finally:
+        doc.close()
+
+
 # ==============================================================================
 # 2. Testes HTTP / API Autenticada + Segurança + Downloads Individuais e ZIP
 # ==============================================================================

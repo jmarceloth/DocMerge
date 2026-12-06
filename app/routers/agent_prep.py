@@ -17,7 +17,11 @@ from fastapi.responses import FileResponse, JSONResponse
 from app.auth import get_current_user, require_api_write_access
 from app.database import User
 from app.services.agent_prep_service import agent_prep_manager
-from app.services.pdf_utils import read_and_validate_pdf_upload
+from app.services.pdf_utils import (
+    get_max_agent_prep_file_bytes,
+    get_max_agent_prep_pages,
+    read_and_validate_pdf_upload,
+)
 
 router = APIRouter(prefix="/api/agent-prep", tags=["agent-prep"])
 
@@ -79,7 +83,12 @@ async def create_agent_prep_job(
     Recebe um PDF, valida sua integridade, preserva uma cópia intacta e inicia o
     processamento de todas as páginas em segundo plano com progresso por página.
     """
-    pdf_bytes, _pages = await read_and_validate_pdf_upload(file, label="PDF para Agentes")
+    pdf_bytes, _pages = await read_and_validate_pdf_upload(
+        file,
+        label="PDF para Agentes",
+        max_file_bytes=get_max_agent_prep_file_bytes(),
+        max_pages=get_max_agent_prep_pages(),
+    )
     job = agent_prep_manager.create_job(
         pdf_bytes=pdf_bytes,
         original_filename=file.filename or "documento.pdf",
