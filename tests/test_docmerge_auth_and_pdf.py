@@ -909,4 +909,225 @@ def test_init_db_and_seed_initial_owner_fail_fast_and_preserve_existing_users(te
         assert reloaded.third_party_pending is True
 
 
+# ==============================================================================
+# 8. MERGE COM TIMBRADO: PRESERVAÇÃO VISUAL (MULTIPLY ISOLADO) E REMOÇÃO DE RODAPÉ
+# ==============================================================================
+
+
+def _create_rich_synthetic_letterhead() -> bytes:
+    """Cria um timbrado sintético com cabeçalho colorido, marca d'água central e rodapé padrão."""
+    doc = fitz.open()
+    try:
+        p = doc.new_page(width=595, height=842)
+        p.draw_rect(p.rect, color=None, fill=(1, 1, 1))
+        # Cabeçalho escuro (y = 0..55)
+        p.draw_rect(fitz.Rect(0, 0, 595, 55), color=None, fill=(0.08, 0.08, 0.08))
+        p.insert_text((30, 36), "TIMBRADO CABECALHO PADRAO", fontsize=14, color=(1.0, 0.8, 0.0))
+        # Marca d'água central cinza clara (y = 340..440)
+        p.draw_rect(fitz.Rect(200, 340, 395, 440), color=None, fill=(0.82, 0.82, 0.82))
+        # Rodapé padrão do timbrado (y = 800..835)
+        p.draw_line((50, 800), (545, 800), color=(0, 0, 0), width=1.5)
+        p.draw_rect(fitz.Rect(120, 810, 460, 826), color=None, fill=(0.1, 0.1, 0.1))
+        p.insert_text((130, 822), "contato@exemplo.eng.br", fontsize=9, color=(0.1, 0.1, 0.1))
+        return doc.tobytes()
+    finally:
+        doc.close()
+
+
+def _create_opaque_content_with_footer(pages: int = 3) -> bytes:
+    """Cria PDF de conteúdo com fundo branco opaco, tabela escura com texto branco e rodapé próprio."""
+    doc = fitz.open()
+    try:
+        for i in range(pages):
+            p = doc.new_page(width=595, height=842)
+            # Fundo branco opaco cobrindo toda a página (comportamento de Chrome/HTML/Word)
+            p.draw_rect(p.rect, color=None, fill=(1, 1, 1))
+            p.insert_text((50, 100), f"PROPOSTA TECNICA - CORPO PAGINA {i + 1}", fontsize=14, color=(0.1, 0.1, 0.1))
+            # Cabeçalho de tabela azul-marinho com TEXTO BRANCO (y = 480..515)
+            p.draw_rect(fitz.Rect(50, 480, 545, 515), color=None, fill=(0.06, 0.16, 0.26))
+            p.insert_text((70, 504), "CABECALHO BRANCO NA TABELA", fontsize=14, color=(1, 1, 1))
+            # Rodapé próprio do conteúdo com linha cinza e numeração
+            p.draw_line((50, 770), (545, 770), color=(0.75, 0.75, 0.75), width=1.0)
+            p.insert_text((50, 788), "Empresa Exemplo Ltda - Proposta 999", fontsize=8, color=(0.4, 0.4, 0.4))
+            p.insert_text((490, 788), f"Page {i + 1} of {pages}", fontsize=8, color=(0.4, 0.4, 0.4))
+        return doc.tobytes()
+    finally:
+        doc.close()
+
+
+@pytest.mark.asyncio
+async def test_merge_preserves_letterhead_under_opaque_white_content_and_keeps_white_table_text():
+    from app.services.pdf_utils import PDFService
+
+    letterhead_bytes = _create_rich_synthetic_letterhead()
+    content_bytes = _create_opaque_content_with_footer(pages=3)
+
+    # Mesmo com scale=0.95 (que antes tampava completamente o cabeçalho e o rodapé do timbrado)
+    merged_bytes = await PDFService.merge_with_letterhead(
+        content_bytes,
+        letterhead_bytes,
+        scale=0.95,
+        ignore_content_footer=True,
+    )
+
+    doc = fitz.open(stream=merged_bytes, filetype="pdf")
+    try:
+        assert len(doc) == 3
+
+        # 1. Texto do rodapé original foi removido; corpo, timbrado e nova numeração permanecem
+        for idx in range(3):
+            page_text = doc[idx].get_text()
+            assert f"CORPO PAGINA {idx + 1}" in page_text
+            assert "CABECALHO BRANCO NA TABELA" in page_text
+            assert "TIMBRADO CABECALHO PADRAO" in page_text
+            assert f"{idx + 1} / 3" in page_text
+            assert f"Page {idx + 1} of 3" not in page_text
+            assert "Empresa Exemplo Ltda - Proposta 999" not in page_text
+
+        # 2. Verificação visual (pixels a 72 DPI) na página 1
+        pix = doc[0].get_pixmap(dpi=72)
+        img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
+
+        # Cabeçalho do timbrado em (x=300, y=35) deve permanecer escuro, não coberto pelo branco do conteúdo
+        r_hdr, g_hdr, b_hdr = img.getpixel((300, 35))
+        assert max(r_hdr, g_hdr, b_hdr) < 60, f"Cabeçalho do timbrado foi sobreposto: {(r_hdr, g_hdr, b_hdr)}"
+
+        # Rodapé do timbrado em (x=300, y=818) deve permanecer escuro, não cortado pelo branco do conteúdo
+        r_ftr, g_ftr, b_ftr = img.getpixel((300, 818))
+        assert max(r_ftr, g_ftr, b_ftr) < 60, f"Rodapé do timbrado foi sobreposto: {(r_ftr, g_ftr, b_ftr)}"
+
+        # Marca d'água central em (x=297, y=390) deve continuar visível (não 255,255,255)
+        r_wm, g_wm, b_wm = img.getpixel((297, 390))
+        assert max(r_wm, g_wm, b_wm) < 230, f"Marca d'água do timbrado foi tampada: {(r_wm, g_wm, b_wm)}"
+
+        # Texto branco dentro do cabeçalho azul-marinho da tabela (faixa escalada por 0.95 + y_off ~21 -> y ~477..510)
+        # Deve conter pixels muito claros (texto branco preservado pelo /I true) E pixels escuros (fundo da tabela)
+        has_dark_table_bg = False
+        has_bright_table_text = False
+        for y in range(475, 515):
+            for x in range(70, 340):
+                r, g, b = img.getpixel((x, y))
+                if r < 40 and g < 60 and b < 90:
+                    has_dark_table_bg = True
+                if r > 220 and g > 220 and b > 220:
+                    has_bright_table_text = True
+        assert has_dark_table_bg, "Fundo azul-marinho da tabela não foi renderizado corretamente."
+        assert has_bright_table_text, "Texto branco sobre fundo escuro da tabela perdeu contraste."
+    finally:
+        doc.close()
+
+
+def test_merge_ignore_content_footer_toggle_and_false_positive_protection(test_env):
+    client = test_env["client"]
+    Session = test_env["db_session_factory"]
+    cookies, csrf_token = login_test_user(client, Session)
+    headers = {"X-CSRF-Token": csrf_token}
+
+    letterhead_bytes = _create_rich_synthetic_letterhead()
+    content_bytes = _create_opaque_content_with_footer(pages=2)
+
+    # 1. Via rota HTTP com ignore_content_footer=true -> rodapé original removido
+    res_removed = client.post(
+        "/api/merge/",
+        files={
+            "content": ("proposta.pdf", content_bytes, "application/pdf"),
+            "letterhead": ("timbrado.pdf", letterhead_bytes, "application/pdf"),
+        },
+        data={"scale": "0.95", "ignore_content_footer": "true"},
+        headers=headers,
+        cookies=cookies,
+    )
+    assert res_removed.status_code == 200
+    doc_removed = fitz.open(stream=res_removed.content, filetype="pdf")
+    try:
+        t0 = doc_removed[0].get_text()
+        assert "Page 1 of 2" not in t0
+        assert "Empresa Exemplo Ltda - Proposta 999" not in t0
+        assert "1 / 2" in t0
+    finally:
+        doc_removed.close()
+
+    # 2. Via rota HTTP com ignore_content_footer=false -> rodapé original mantido
+    res_kept = client.post(
+        "/api/merge/",
+        files={
+            "content": ("proposta.pdf", content_bytes, "application/pdf"),
+            "letterhead": ("timbrado.pdf", letterhead_bytes, "application/pdf"),
+        },
+        data={"scale": "0.95", "ignore_content_footer": "false"},
+        headers=headers,
+        cookies=cookies,
+    )
+    assert res_kept.status_code == 200
+    doc_kept = fitz.open(stream=res_kept.content, filetype="pdf")
+    try:
+        t0 = doc_kept[0].get_text()
+        assert "Page 1 of 2" in t0
+        assert "Empresa Exemplo Ltda - Proposta 999" in t0
+    finally:
+        doc_kept.close()
+
+    # 3. PDF de 1 página com "Página 1 de 1" no rodapé -> também detectado e ignorado
+    single_doc = fitz.open()
+    try:
+        p = single_doc.new_page(width=595, height=842)
+        p.insert_text((50, 120), "Documento unico importante", fontsize=12)
+        p.insert_text((470, 790), "Página 1 de 1", fontsize=8)
+        single_bytes = single_doc.tobytes()
+    finally:
+        single_doc.close()
+
+    res_single = client.post(
+        "/api/merge/",
+        files={
+            "content": ("unico.pdf", single_bytes, "application/pdf"),
+            "letterhead": ("timbrado.pdf", letterhead_bytes, "application/pdf"),
+        },
+        data={"scale": "0.85", "ignore_content_footer": "true"},
+        headers=headers,
+        cookies=cookies,
+    )
+    assert res_single.status_code == 200
+    doc_single = fitz.open(stream=res_single.content, filetype="pdf")
+    try:
+        t_single = doc_single[0].get_text()
+        assert "Documento unico importante" in t_single
+        assert "Página 1 de 1" not in t_single
+        assert "1 / 1" in t_single
+    finally:
+        doc_single.close()
+
+    # 4. Proteção contra falso positivo: texto normal no fim da página sem repetição nem paginação NÃO é cortado
+    body_near_bottom = fitz.open()
+    try:
+        p1 = body_near_bottom.new_page(width=595, height=842)
+        p1.insert_text((50, 120), "Inicio da clausula 1", fontsize=12)
+        p1.insert_text((50, 760), "Clausula final unica da pagina um sem paginacao.", fontsize=10)
+        p2 = body_near_bottom.new_page(width=595, height=842)
+        p2.insert_text((50, 120), "Inicio da clausula 2", fontsize=12)
+        p2.insert_text((50, 760), "Assinatura do responsavel tecnico diferente na pagina dois.", fontsize=10)
+        body_near_bottom_bytes = body_near_bottom.tobytes()
+    finally:
+        body_near_bottom.close()
+
+    res_safe = client.post(
+        "/api/merge/",
+        files={
+            "content": ("clausulas.pdf", body_near_bottom_bytes, "application/pdf"),
+            "letterhead": ("timbrado.pdf", letterhead_bytes, "application/pdf"),
+        },
+        data={"scale": "0.85", "ignore_content_footer": "true"},
+        headers=headers,
+        cookies=cookies,
+    )
+    assert res_safe.status_code == 200
+    doc_safe = fitz.open(stream=res_safe.content, filetype="pdf")
+    try:
+        assert "Clausula final unica da pagina um sem paginacao." in doc_safe[0].get_text()
+        assert "Assinatura do responsavel tecnico diferente na pagina dois." in doc_safe[1].get_text()
+    finally:
+        doc_safe.close()
+
+
+
 

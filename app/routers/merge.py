@@ -23,6 +23,7 @@ async def merge_with_letterhead(
     content: UploadFile = File(..., description="Content PDF"),
     letterhead: UploadFile = File(None, description="Letterhead PDF (optional, uses default if not provided)"),
     scale: float = Form(0.85, description="Scale factor (0.01-1.0)"),
+    ignore_content_footer: bool = Form(True, description="Ignore detected footer/page numbers in content PDF"),
     current_user: User = Depends(require_api_write_access),
 ):
     """Merge content PDF with letterhead background"""
@@ -53,6 +54,7 @@ async def merge_with_letterhead(
         content_bytes,
         letterhead_bytes,
         scale,
+        ignore_content_footer=ignore_content_footer,
     )
 
     return StreamingResponse(
